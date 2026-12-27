@@ -14,6 +14,7 @@ import { stitchEquirectangular } from './lib/stitcher.js';
 import { injectGpanoIntoBlob } from './lib/gpano.js';
 import { createViewer360 } from './lib/viewer360.js';
 import { unlockAudio, playShutterSound, playCompleteChime } from './lib/audio.js';
+import { hapticLight, hapticCapture, hapticSuccess } from './lib/haptics.js';
 
 // Register Service Worker for iOS PWA
 if ('serviceWorker' in navigator) {
@@ -368,13 +369,13 @@ function captureFrame(target) {
 
   triggerShutterFlash();
   playShutterSound();
-  if (navigator.vibrate) navigator.vibrate(15);
+  hapticCapture();
 
   activeLockTarget = null;
   lockElapsedMs = 0;
   updateCaptureDockUI();
 
-  // Auto-finish when all 26 targets are captured
+  // Auto-finish when all 40 targets are captured
   if (targets.every((t) => t.captured)) {
     finishAndStitch();
   }
@@ -433,6 +434,7 @@ function captureLoop(nowMs) {
     if (!activeLockTarget || activeLockTarget.id !== aimedTarget.id) {
       activeLockTarget = aimedTarget;
       lockElapsedMs = 0;
+      hapticLight();
     }
     if (isSteady) {
       lockElapsedMs += dtMs;
@@ -530,6 +532,7 @@ async function finishAndStitch() {
 
     stopCameraStream();
     playCompleteChime();
+    hapticSuccess();
 
     // Show interactive 360° preview
     stitchScreen.classList.add('hidden');
@@ -625,6 +628,7 @@ startDemoBtn.addEventListener('click', startDemoCapture);
 
 undoShotBtn.addEventListener('click', () => {
   if (capturedShots.length === 0) return;
+  hapticLight();
   const last = capturedShots.pop();
   if (last && last.targetId !== null) {
     const t = targets.find((x) => x.id === last.targetId);
@@ -644,11 +648,13 @@ manualCaptureBtn.addEventListener('click', () => {
 
 finishCaptureBtn.addEventListener('click', () => {
   if (capturedShots.length >= 3) {
+    hapticLight();
     finishAndStitch();
   }
 });
 
 resetCaptureBtn.addEventListener('click', () => {
+  hapticLight();
   targets = generateSphereTargets();
   capturedShots = [];
   activeLockTarget = null;
@@ -667,15 +673,23 @@ function updateGyroToggleBtn(enabled) {
 
 toggleGyroViewerBtn.addEventListener('click', async () => {
   if (!viewerInstance) return;
+  hapticLight();
   const next = !viewerInstance.isGyroEnabled();
   const actual = await viewerInstance.setGyroEnabled(next);
   updateGyroToggleBtn(actual);
 });
 
-savePhotosBtn.addEventListener('click', saveToPhotos);
-downloadJpgBtn.addEventListener('click', downloadJpg);
+savePhotosBtn.addEventListener('click', () => {
+  hapticLight();
+  saveToPhotos();
+});
+downloadJpgBtn.addEventListener('click', () => {
+  hapticLight();
+  downloadJpg();
+});
 
 newPhotoBtn.addEventListener('click', () => {
+  hapticLight();
   if (viewerInstance) {
     viewerInstance.destroy();
     viewerInstance = null;
