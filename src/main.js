@@ -22,6 +22,7 @@ import {
   clearVideoFrames
 } from './lib/videoStore.js';
 import { encode360VideoMp4, VIDEO_WIDTH, VIDEO_HEIGHT } from './lib/videoEncoder.js';
+import { detectPhysicalRearLenses } from './lib/lenses.js';
 
 // Register Service Worker for iOS PWA
 if ('serviceWorker' in navigator) {
@@ -57,6 +58,7 @@ const guidanceTitleEl = document.getElementById('guidance-title');
 const guidanceSubEl = document.getElementById('guidance-sub');
 const guidanceProgressFill = document.getElementById('guidance-progress-fill');
 const resetCaptureBtn = document.getElementById('reset-capture-btn');
+const lensSwitcherEl = document.getElementById('lens-switcher');
 const undoShotBtn = document.getElementById('undo-shot-btn');
 const manualCaptureBtn = document.getElementById('manual-capture-btn');
 const shotCountBadge = document.getElementById('shot-count-badge');
@@ -101,6 +103,12 @@ let rafId = 0;
 let viewerInstance = null;
 let playbackVideoEl = null;
 let playbackVideoUrl = null;
+
+// Physical lens state (strictly physical lenses, never digital zoom)
+let availableLenses = [];
+let activeLens = null;
+let activeVFovDeg = DEFAULT_VFOV_DEG;
+let activeGridPreset = 'standard';
 
 let targets = generateSphereTargets();
 let capturedShots = []; // { targetId, imageData, width, height, quat, vFovDeg }
@@ -211,6 +219,22 @@ async function startCameraCapture() {
     return;
   }
 
+  // 3. Enumerate strictly physical rear lenses (0.5×, 1×, 2×/3×...) — never digital zoom
+  const activeTrack = mediaStream.getVideoTracks()[0];
+  const activeId = activeTrack?.getSettings?.()?.deviceId || null;
+  try {
+    availableLenses = await detectPhysicalRearLenses(activeId);
+  } catch {
+    availableLenses = [];
+  }
+  activeLens =
+    availableLenses.find((l) => l.deviceId === activeId) ||
+    availableLenses.find((l) => l.shortLabel === '1×') ||
+    availableLenses[0] ||
+    null;
+  activeVFovDeg = activeLens ? activeLens.vFovDeg : DEFAULT_VFOV_DEG;
+  activeGridPreset = activeLens ? activeLens.gridPreset : 'standard';
+
   isDemoMode = false;
   hasGyroSample = false;
   yawOffsetRad = null;
@@ -219,6 +243,75 @@ async function startCameraCapture() {
   videoEl.classList.remove('hidden');
   demoBgCanvas.classList.add('hidden');
   enterCaptureMode();
+}
+
+/**
+ * Switch strictly to another physical rear lens by deviceId (no digital zoom ever)
+ */
+async function selectPhysicalLens(lens) {
+  if (!lens || (activeLens && activeLens.deviceId === lens.deviceId)) return;
+  if (capturedShots.length > 0) return; // Keep consistent optical FOV across one 360° sphere
+  hapticLight();
+
+  if (isDemoMode) {
+    activeLens = lens;
+    activeVFovDeg = lens.vFovDeg;
+    activeGridPreset = lens.gridPreset;
+    targets = generateSphereTargets(activeGridPreset);
+    renderLensSwitcher();
+    updateCaptureDockUI();
+    return;
+  }
+
+  try {
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+    }
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        deviceId: { exact: lens.deviceId },
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      }
+    });
+    videoEl.srcObject = mediaStream;
+    await videoEl.play();
+
+    activeLens = lens;
+    activeVFovDeg = lens.vFovDeg;
+    activeGridPreset = lens.gridPreset;
+    targets = generateSphereTargets(activeGridPreset);
+    activeLockTarget = null;
+    lockElapsedMs = 0;
+    renderLensSwitcher();
+    updateCaptureDockUI();
+  } catch (err) {
+    console.error('Failed to switch physical lens:', err);
+  }
+}
+
+function renderLensSwitcher() {
+  if (!availableLenses || availableLenses.length <= 1) {
+    lensSwitcherEl.classList.add('hidden');
+    lensSwitcherEl.innerHTML = '';
+    return;
+  }
+
+  lensSwitcherEl.classList.remove('hidden');
+  lensSwitcherEl.classList.toggle('locked', capturedShots.length > 0);
+  lensSwitcherEl.innerHTML = '';
+
+  for (const lens of availableLenses) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lens-btn' + (activeLens && activeLens.deviceId === lens.deviceId ? ' active' : '');
+    btn.textContent = lens.shortLabel;
+    btn.title = lens.rawLabel || lens.shortLabel;
+    btn.addEventListener('click', () => selectPhysicalLens(lens));
+    lensSwitcherEl.appendChild(btn);
+  }
 }
 
 /**
@@ -233,6 +326,14 @@ function startDemoCapture() {
   currentQuat = yawPitchToQuat(demoYaw, demoPitch);
   prevQuat = [...currentQuat];
 
+  availableLenses = [
+    { deviceId: 'demo-05', shortLabel: '0.5×', rawLabel: 'Demo Ultra Wide', vFovDeg: 104, gridPreset: 'ultrawide' },
+    { deviceId: 'demo-1', shortLabel: '1×', rawLabel: 'Demo Wide', vFovDeg: 70, gridPreset: 'standard' }
+  ];
+  activeLens = availableLenses[1];
+  activeVFovDeg = activeLens.vFovDeg;
+  activeGridPreset = activeLens.gridPreset;
+
   videoEl.classList.add('hidden');
   demoBgCanvas.classList.remove('hidden');
   enterCaptureMode();
@@ -240,7 +341,7 @@ function startDemoCapture() {
 
 function enterCaptureMode() {
   mode = 'capture';
-  targets = generateSphereTargets();
+  targets = generateSphereTargets(activeGridPreset);
   capturedShots = [];
   activeLockTarget = null;
   lockElapsedMs = 0;
@@ -252,6 +353,7 @@ function enterCaptureMode() {
   hudCanvas.classList.remove('hidden');
   captureUi.classList.remove('hidden');
 
+  renderLensSwitcher();
   updateCaptureDockUI();
   cancelAnimationFrame(rafId);
   rafId = requestAnimationFrame(captureLoop);
@@ -273,6 +375,7 @@ function updateCaptureDockUI() {
   guidanceProgressFill.style.width = `${(count / total) * 100}%`;
   undoShotBtn.disabled = count === 0;
   finishCaptureBtn.disabled = count < 3;
+  lensSwitcherEl.classList.toggle('locked', count > 0);
 }
 
 function triggerShutterFlash() {
@@ -388,7 +491,7 @@ function captureFrame(target) {
     width: gw,
     height: gh,
     quat: [...currentQuat],
-    vFovDeg: DEFAULT_VFOV_DEG
+    vFovDeg: activeVFovDeg
   });
 
   triggerShutterFlash();
@@ -429,7 +532,7 @@ function captureLoop(nowMs) {
       demoBgCanvas.height = ch;
     }
     currentQuat = yawPitchToQuat(demoYaw, demoPitch);
-    renderDemoEnvironment(demoBgCanvas, currentQuat, DEFAULT_VFOV_DEG);
+    renderDemoEnvironment(demoBgCanvas, currentQuat, activeVFovDeg);
   }
 
   // Compute smoothed angular velocity for strict stillness check
@@ -485,7 +588,7 @@ function captureLoop(nowMs) {
     nextTarget: activeLockTarget || nextTarget,
     activeLockTarget,
     lockProgress,
-    vFovDeg: DEFAULT_VFOV_DEG,
+    vFovDeg: activeVFovDeg,
     timeMs: nowMs
   });
 
@@ -926,7 +1029,7 @@ finishCaptureBtn.addEventListener('click', () => {
 
 resetCaptureBtn.addEventListener('click', () => {
   hapticLight();
-  targets = generateSphereTargets();
+  targets = generateSphereTargets(activeGridPreset);
   capturedShots = [];
   activeLockTarget = null;
   lockElapsedMs = 0;

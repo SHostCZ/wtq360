@@ -136,24 +136,28 @@
         </div>
       </header>
 
-      <footer class="capture-dock">
-        <button id="undo-shot-btn" class="dock-btn" type="button" disabled>
-          <span class="dock-btn-icon">↶</span>
-          <span class="dock-btn-label">Zpět</span>
-        </button>
+      <div class="capture-bottom">
+        <div id="lens-switcher" class="lens-switcher hidden" role="group" aria-label="Fyzický objektiv"></div>
 
-        <div class="shot-counter-wrap">
-          <button id="manual-capture-btn" class="shutter-btn" type="button" aria-label="Vyfotit aktuální bod ručně">
-            <span id="shot-count-badge" class="shot-count-badge">0/40</span>
+        <footer class="capture-dock">
+          <button id="undo-shot-btn" class="dock-btn" type="button" disabled>
+            <span class="dock-btn-icon">↶</span>
+            <span class="dock-btn-label">Zpět</span>
           </button>
-          <span class="shutter-hint">Auto / Ťukni</span>
-        </div>
 
-        <button id="finish-capture-btn" class="dock-btn dock-btn-accent" type="button" disabled>
-          <span class="dock-btn-icon">✓</span>
-          <span class="dock-btn-label">Dokončit</span>
-        </button>
-      </footer>
+          <div class="shot-counter-wrap">
+            <button id="manual-capture-btn" class="shutter-btn" type="button" aria-label="Vyfotit aktuální bod ručně">
+              <span id="shot-count-badge" class="shot-count-badge">0/40</span>
+            </button>
+            <span class="shutter-hint">Auto / Ťukni</span>
+          </div>
+
+          <button id="finish-capture-btn" class="dock-btn dock-btn-accent" type="button" disabled>
+            <span class="dock-btn-icon">✓</span>
+            <span class="dock-btn-label">Dokončit</span>
+          </button>
+        </footer>
+      </div>
     </section>
 
     <!-- 3. STITCHING PROGRESS OVERLAY -->

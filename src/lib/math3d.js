@@ -155,16 +155,71 @@ export function quatAngleDeg(q1, q2) {
 }
 
 /**
- * Generate a dense 40-point 360° sphere capture grid designed for portrait iPhone FOV (~42-48° hFOV, ~70° vFOV):
- * - 12 horizon shots (pitch 0°, every 30°)
- * - 10 upper ring shots (pitch +36°, every 36°)
- * - 4 upper crown shots (pitch +68°, every 90° — overlaps full zenith)
- * - 10 lower ring shots (pitch -36°, every 36°)
- * - 4 lower crown shots (pitch -68°, every 90° — overlaps full nadir)
+ * Generate a 360° sphere capture grid adapted to the selected physical lens:
+ * - 'ultrawide' (0.5×, ~104° vFOV): 18 points (6 horizon, 5 upper, 1 zenith, 5 lower, 1 nadir)
+ * - 'standard' (1× / Tele): 40 points (12 horizon, 10 upper, 4 upper crown, 10 lower, 4 lower crown)
  */
-export function generateSphereTargets() {
+export function generateSphereTargets(preset = 'standard') {
   const targets = [];
   let id = 0;
+
+  if (preset === 'ultrawide') {
+    for (let i = 0; i < 6; i++) {
+      const yaw = i * 60;
+      targets.push({
+        id: id++,
+        ring: 'horizon',
+        ringLabel: 'Rovina očí (0.5×)',
+        yaw,
+        pitch: 0,
+        dir: sphericalToVec(yaw, 0),
+        captured: false
+      });
+    }
+    for (let i = 0; i < 5; i++) {
+      const yaw = (i * 72 + 36) % 360;
+      targets.push({
+        id: id++,
+        ring: 'upper',
+        ringLabel: 'Horní řada (0.5×)',
+        yaw,
+        pitch: 46,
+        dir: sphericalToVec(yaw, 46),
+        captured: false
+      });
+    }
+    targets.push({
+      id: id++,
+      ring: 'zenith',
+      ringLabel: 'Přímo nahoru',
+      yaw: 0,
+      pitch: 85,
+      dir: sphericalToVec(0, 85),
+      captured: false
+    });
+    for (let i = 0; i < 5; i++) {
+      const yaw = (i * 72 + 36) % 360;
+      targets.push({
+        id: id++,
+        ring: 'lower',
+        ringLabel: 'Dolní řada (0.5×)',
+        yaw,
+        pitch: -46,
+        dir: sphericalToVec(yaw, -46),
+        captured: false
+      });
+    }
+    targets.push({
+      id: id++,
+      ring: 'nadir',
+      ringLabel: 'Přímo dolů',
+      yaw: 0,
+      pitch: -85,
+      dir: sphericalToVec(0, -85),
+      captured: false
+    });
+    return targets;
+  }
 
   // Ring 1: Horizon (12 shots every 30° — generous horizontal overlap in portrait)
   for (let i = 0; i < 12; i++) {
