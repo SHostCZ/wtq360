@@ -1,41 +1,42 @@
 /**
  * Cross-platform Haptic Feedback for WTQ 360
  * - Uses navigator.vibrate on Android / Vibration API browsers
- * - Uses iOS 17.4+ Safari native <input type="checkbox" switch> Taptic Engine trigger
- *   (Note: iOS Safari requires the switch to be in-viewport with non-zero opacity,
- *    and only fires Taptic Engine inside direct user tap gestures.)
+ * - Uses pre-mounted <label style="display:none"><input type="checkbox" switch></label>
+ *   triggered via label.click() inside user gestures for iOS Safari Taptic Engine.
  */
 
-let iosSwitchLabel = null;
+let iosHapticLabel = null;
 let lastHapticMs = 0;
 
-function ensureIosSwitch() {
-  if (iosSwitchLabel || typeof document === 'undefined') return;
-  const wrap = document.createElement('div');
-  wrap.style.cssText =
-    'position:fixed;bottom:0;right:0;width:4px;height:4px;opacity:0.001;pointer-events:none;z-index:-1;overflow:hidden;';
+function mountIosHapticSwitch() {
+  if (iosHapticLabel || typeof document === 'undefined' || !document.body) return;
+  const label = document.createElement('label');
+  label.setAttribute('aria-hidden', 'true');
+  label.style.display = 'none';
 
   const input = document.createElement('input');
   input.type = 'checkbox';
   input.setAttribute('switch', '');
-  input.id = 'wtq-ios-haptic-switch';
-  input.tabIndex = -1;
+  label.appendChild(input);
 
-  const label = document.createElement('label');
-  label.htmlFor = input.id;
+  document.body.appendChild(label);
+  iosHapticLabel = label;
+}
 
-  wrap.appendChild(input);
-  wrap.appendChild(label);
-  document.body.appendChild(wrap);
-
-  iosSwitchLabel = label;
+// Pre-mount immediately so the switch exists before the first user tap
+if (typeof document !== 'undefined') {
+  if (document.body) {
+    mountIosHapticSwitch();
+  } else {
+    document.addEventListener('DOMContentLoaded', mountIosHapticSwitch, { once: true });
+  }
 }
 
 function triggerIosTaptic() {
-  ensureIosSwitch();
-  if (!iosSwitchLabel) return;
+  if (!iosHapticLabel) mountIosHapticSwitch();
+  if (!iosHapticLabel) return;
   try {
-    iosSwitchLabel.click();
+    iosHapticLabel.click();
   } catch {
     // Ignore on unsupported browsers
   }
@@ -43,7 +44,7 @@ function triggerIosTaptic() {
 
 export function hapticLight() {
   const now = performance.now();
-  if (now - lastHapticMs < 65) return;
+  if (now - lastHapticMs < 50) return;
   lastHapticMs = now;
 
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
