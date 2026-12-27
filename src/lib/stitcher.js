@@ -147,11 +147,11 @@ export async function stitchEquirectangular(shots, options = {}) {
           const py = cy - fy * camY * invNegZ;
           if (py < 0 || py >= maxY) continue;
 
-          // Smooth feathering weight: 0 at image edges, strongest near optical center
+          // Smooth feathering weight: full weight in inner 75%, smooth falloff to 0 at edges
           const nx = Math.abs((px - cx) / cx); // 0..1
           const ny = Math.abs((py - cy) / cy); // 0..1
-          const edge = Math.max(0, 1 - Math.max(nx, ny));
-          // Smoothstep + center preference so overlaps blend cleanly
+          const edgeDist = Math.max(0, 1 - Math.max(nx, ny));
+          const edge = Math.min(1, edgeDist * 3.5);
           const smoothEdge = edge * edge * (3 - 2 * edge);
           const centerPref = dot * dot * dot * dot;
           const w = smoothEdge * centerPref + 1e-5;

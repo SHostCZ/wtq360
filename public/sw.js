@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wtq360-v1';
+const CACHE_NAME = 'wtq360-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

@@ -37,7 +37,7 @@ export function selectNextTarget(targets, cameraFwd) {
 export function computeGuidanceText(nextTarget, camLocalDir, lockProgress, isSteady, capturedCount) {
   if (!nextTarget) {
     return {
-      title: 'Hotovo! Všech 26 snímků zachyceno',
+      title: 'Hotovo! Všechny snímky zachyceny',
       sub: 'Skládám tvoji 360° fotku...'
     };
   }

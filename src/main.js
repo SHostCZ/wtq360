@@ -54,6 +54,7 @@ const stitchPercentEl = document.getElementById('stitch-percent');
 const resultScreen = document.getElementById('result-screen');
 const viewerCanvas = document.getElementById('viewer-360-canvas');
 const resultDragHint = document.getElementById('result-drag-hint');
+const toggleGyroViewerBtn = document.getElementById('toggle-gyro-viewer-btn');
 const newPhotoBtn = document.getElementById('new-photo-btn');
 const savePhotosBtn = document.getElementById('save-photos-btn');
 const downloadJpgBtn = document.getElementById('download-jpg-btn');
@@ -65,9 +66,9 @@ const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
 
 // Constants
 const LOCK_ANGLE_DEG = 6.2;       // Aim tolerance to auto-lock onto target dot
-const LOCK_HOLD_MS = 420;         // Hold steady duration before auto-shutter
+const LOCK_HOLD_MS = 380;         // Slightly faster steady hold for 40-shot capture
 const STEADY_DEG_PER_SEC = 18;    // Max angular speed for steady auto-capture
-const DEFAULT_VFOV_DEG = 68;      // Typical iPhone 1x portrait vertical FOV
+const DEFAULT_VFOV_DEG = 70;      // Typical iPhone 1x portrait vertical FOV
 const OUTPUT_WIDTH = 4096;
 const OUTPUT_HEIGHT = 2048;
 
@@ -537,7 +538,11 @@ async function finishAndStitch() {
     mode = 'result';
 
     if (viewerInstance) viewerInstance.destroy();
-    viewerInstance = createViewer360(viewerCanvas, equirectCanvas);
+    const autoGyro = !isDemoMode && hasGyroSample;
+    viewerInstance = createViewer360(viewerCanvas, equirectCanvas, {
+      initialGyro: autoGyro
+    });
+    updateGyroToggleBtn(autoGyro);
 
     // Fade out drag hint on first touch/drag
     const hideHint = () => resultDragHint.classList.add('fade-out');
@@ -652,6 +657,19 @@ resetCaptureBtn.addEventListener('click', () => {
     yawOffsetRad = extractYawRad(rawQuat);
   }
   updateCaptureDockUI();
+});
+
+function updateGyroToggleBtn(enabled) {
+  toggleGyroViewerBtn.setAttribute('aria-pressed', String(enabled));
+  toggleGyroViewerBtn.classList.toggle('btn-glass-active', enabled);
+  toggleGyroViewerBtn.textContent = enabled ? '🧭 Gyro ZAP' : '🧭 Gyro';
+}
+
+toggleGyroViewerBtn.addEventListener('click', async () => {
+  if (!viewerInstance) return;
+  const next = !viewerInstance.isGyroEnabled();
+  const actual = await viewerInstance.setGyroEnabled(next);
+  updateGyroToggleBtn(actual);
 });
 
 savePhotosBtn.addEventListener('click', saveToPhotos);

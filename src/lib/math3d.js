@@ -155,20 +155,20 @@ export function quatAngleDeg(q1, q2) {
 }
 
 /**
- * Generate the 26-point 360° sphere capture grid (Google Street View style):
- * - 8 horizon shots (pitch 0°)
- * - 8 upper ring shots (pitch +42°)
- * - 8 lower ring shots (pitch -42°)
- * - 1 zenith shot (pitch +84°)
- * - 1 nadir shot (pitch -84°)
+ * Generate a dense 40-point 360° sphere capture grid designed for portrait iPhone FOV (~42-48° hFOV, ~70° vFOV):
+ * - 12 horizon shots (pitch 0°, every 30°)
+ * - 10 upper ring shots (pitch +36°, every 36°)
+ * - 4 upper crown shots (pitch +68°, every 90° — overlaps full zenith)
+ * - 10 lower ring shots (pitch -36°, every 36°)
+ * - 4 lower crown shots (pitch -68°, every 90° — overlaps full nadir)
  */
 export function generateSphereTargets() {
   const targets = [];
   let id = 0;
 
-  // Ring 1: Horizon (start right in front of user, sweep right)
-  for (let i = 0; i < 8; i++) {
-    const yaw = i * 45;
+  // Ring 1: Horizon (12 shots every 30° — generous horizontal overlap in portrait)
+  for (let i = 0; i < 12; i++) {
+    const yaw = i * 30;
     targets.push({
       id: id++,
       ring: 'horizon',
@@ -180,55 +180,61 @@ export function generateSphereTargets() {
     });
   }
 
-  // Ring 2: Upper (+42°)
-  for (let i = 0; i < 8; i++) {
-    const yaw = (i * 45 + 22.5) % 360;
+  // Ring 2: Upper (+36°, 10 shots every 36°, staggered by 18°)
+  for (let i = 0; i < 10; i++) {
+    const yaw = (i * 36 + 18) % 360;
     targets.push({
       id: id++,
       ring: 'upper',
       ringLabel: 'Horní řada',
       yaw,
-      pitch: 42,
-      dir: sphericalToVec(yaw, 42),
+      pitch: 36,
+      dir: sphericalToVec(yaw, 36),
       captured: false
     });
   }
 
-  // Zenith (+84°)
-  targets.push({
-    id: id++,
-    ring: 'zenith',
-    ringLabel: 'Přímo nahoru',
-    yaw: 0,
-    pitch: 84,
-    dir: sphericalToVec(0, 84),
-    captured: false
-  });
+  // Ring 3: Upper crown (+68°, 4 shots every 90° — completely covers zenith)
+  for (let i = 0; i < 4; i++) {
+    const yaw = i * 90;
+    targets.push({
+      id: id++,
+      ring: 'zenith',
+      ringLabel: 'Horní kopule',
+      yaw,
+      pitch: 68,
+      dir: sphericalToVec(yaw, 68),
+      captured: false
+    });
+  }
 
-  // Ring 3: Lower (-42°)
-  for (let i = 0; i < 8; i++) {
-    const yaw = (i * 45 + 22.5) % 360;
+  // Ring 4: Lower (-36°, 10 shots every 36°, staggered by 18°)
+  for (let i = 0; i < 10; i++) {
+    const yaw = (i * 36 + 18) % 360;
     targets.push({
       id: id++,
       ring: 'lower',
       ringLabel: 'Dolní řada',
       yaw,
-      pitch: -42,
-      dir: sphericalToVec(yaw, -42),
+      pitch: -36,
+      dir: sphericalToVec(yaw, -36),
       captured: false
     });
   }
 
-  // Nadir (-84°)
-  targets.push({
-    id: id++,
-    ring: 'nadir',
-    ringLabel: 'Přímo dolů',
-    yaw: 0,
-    pitch: -84,
-    dir: sphericalToVec(0, -84),
-    captured: false
-  });
+  // Ring 5: Lower crown (-68°, 4 shots every 90° — completely covers nadir)
+  for (let i = 0; i < 4; i++) {
+    const yaw = i * 90;
+    targets.push({
+      id: id++,
+      ring: 'nadir',
+      ringLabel: 'Dolní kopule',
+      yaw,
+      pitch: -68,
+      dir: sphericalToVec(yaw, -68),
+      captured: false
+    });
+  }
 
   return targets;
 }

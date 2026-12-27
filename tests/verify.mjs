@@ -50,9 +50,9 @@ approx(fwdZeroed[0], 0);
 approx(fwdZeroed[1], 0);
 approx(fwdZeroed[2], -1);
 
-// 2. Verify 26 sphere targets
+// 2. Verify 40 sphere targets
 const targets = generateSphereTargets();
-assert.equal(targets.length, 26);
+assert.equal(targets.length, 40);
 for (const t of targets) {
   const len = Math.hypot(t.dir[0], t.dir[1], t.dir[2]);
   approx(len, 1, 1e-6);

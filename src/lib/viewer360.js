@@ -1,7 +1,17 @@
 /**
  * Lightweight 60 FPS WebGL 360° Equirectangular Interactive Viewer
- * Supports touch drag, mouse drag, inertial damping, and pinch/wheel FOV zoom.
+ * Supports both touch/mouse drag AND live gyroscope look-around (Google Photos style).
  */
+
+import {
+  deviceOrientationToQuat,
+  yawPitchToQuat,
+  quatToMat3,
+  quatMultiply,
+  quatFromAxisAngle,
+  extractYawRad,
+  applyYawOffset
+} from './math3d.js';
 
 const VERT_SRC = `
 attribute vec2 aPos;
@@ -16,8 +26,7 @@ const FRAG_SRC = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
-uniform float uYaw;
-uniform float uPitch;
+uniform mat3 uRot;
 uniform float uAspect;
 uniform float uTanHalfFov;
 
@@ -31,21 +40,8 @@ void main() {
     -1.0
   ));
 
-  // Pitch around X
-  float cp = cos(uPitch), sp = sin(uPitch);
-  vec3 pDir = vec3(
-    dir.x,
-    dir.y * cp - dir.z * sp,
-    dir.y * sp + dir.z * cp
-  );
-
-  // Yaw around Y (+yaw looks right -> rotate by -yaw)
-  float cy = cos(-uYaw), sy = sin(-uYaw);
-  vec3 wDir = vec3(
-    pDir.x * cy + pDir.z * sy,
-    pDir.y,
-    -pDir.x * sy + pDir.z * cy
-  );
+  // Rotate local camera ray into world space via 3x3 rotation matrix
+  vec3 wDir = normalize(uRot * dir);
 
   float lon = atan(wDir.x, -wDir.z); // -PI..PI
   float lat = asin(clamp(wDir.y, -1.0, 1.0)); // -PI/2..PI/2
@@ -55,17 +51,38 @@ void main() {
 }
 `;
 
-export function createViewer360(canvas, sourceCanvasOrImg) {
+function getScreenAngle() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') {
+    return screen.orientation.angle;
+  }
+  return typeof window.orientation === 'number' ? window.orientation : 0;
+}
+
+/**
+ * Transpose a row-major 3x3 matrix to column-major for WebGL uniformMatrix3fv (transpose=false).
+ */
+function toColMajorMat3(m) {
+  return new Float32Array([
+    m[0], m[3], m[6],
+    m[1], m[4], m[7],
+    m[2], m[5], m[8]
+  ]);
+}
+
+export function createViewer360(canvas, sourceCanvasOrImg, options = {}) {
   const gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: false });
   if (!gl) {
-    // Fallback: draw flat 2:1 image
     const ctx = canvas.getContext('2d');
     if (ctx) {
       canvas.width = canvas.clientWidth * devicePixelRatio;
       canvas.height = canvas.clientHeight * devicePixelRatio;
       ctx.drawImage(sourceCanvasOrImg, 0, 0, canvas.width, canvas.height);
     }
-    return { destroy() {} };
+    return {
+      setGyroEnabled() {},
+      isGyroEnabled() { return false; },
+      destroy() {}
+    };
   }
 
   function compile(type, src) {
@@ -101,21 +118,69 @@ export function createViewer360(canvas, sourceCanvasOrImg) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvasOrImg);
 
-  const uYaw = gl.getUniformLocation(prog, 'uYaw');
-  const uPitch = gl.getUniformLocation(prog, 'uPitch');
+  const uRot = gl.getUniformLocation(prog, 'uRot');
   const uAspect = gl.getUniformLocation(prog, 'uAspect');
   const uTanHalfFov = gl.getUniformLocation(prog, 'uTanHalfFov');
 
-  let yaw = 0;
-  let pitch = 0;
+  let yawDeg = 0;
+  let pitchDeg = 0;
   let fov = 78;
-  let velYaw = 0.0025; // gentle auto-pan until user interacts
+  let velYaw = 0.14; // gentle idle pan when gyro is off
   let velPitch = 0;
   let dragging = false;
   let lastX = 0;
   let lastY = 0;
   let rafId = 0;
   let destroyed = false;
+
+  // Gyroscope look-around state
+  let gyroEnabled = false;
+  let gyroQuat = [0, 0, 0, 1];
+  let gyroYawOffsetRad = null;
+  let gyroTouchYawRad = 0;
+  let hasGyroData = false;
+
+  function onDeviceOrientation(e) {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    const q = deviceOrientationToQuat(e.alpha, e.beta, e.gamma, getScreenAngle());
+    if (gyroYawOffsetRad === null) {
+      gyroYawOffsetRad = extractYawRad(q);
+    }
+    gyroQuat = applyYawOffset(q, gyroYawOffsetRad);
+    hasGyroData = true;
+  }
+
+  async function setGyroEnabled(enable) {
+    if (enable === gyroEnabled) return gyroEnabled;
+    if (enable) {
+      try {
+        if (
+          typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function'
+        ) {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') return false;
+        }
+      } catch {
+        return false;
+      }
+      gyroYawOffsetRad = null;
+      gyroTouchYawRad = -(yawDeg * Math.PI) / 180;
+      hasGyroData = false;
+      window.addEventListener('deviceorientation', onDeviceOrientation, true);
+      gyroEnabled = true;
+      velYaw = 0;
+      velPitch = 0;
+    } else {
+      window.removeEventListener('deviceorientation', onDeviceOrientation, true);
+      gyroEnabled = false;
+    }
+    return gyroEnabled;
+  }
+
+  if (options.initialGyro) {
+    setGyroEnabled(true);
+  }
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -144,11 +209,16 @@ export function createViewer360(canvas, sourceCanvasOrImg) {
     lastX = e.clientX;
     lastY = e.clientY;
 
-    const scale = (fov * Math.PI) / 180 / Math.max(canvas.clientHeight, 300);
-    velYaw = -dx * scale;
-    velPitch = dy * scale;
-    yaw += velYaw;
-    pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, pitch + velPitch));
+    const degPerPx = fov / Math.max(canvas.clientHeight, 300);
+    if (gyroEnabled && hasGyroData) {
+      // Allow horizontal finger spin on top of live gyro orientation
+      gyroTouchYawRad += (dx * degPerPx * Math.PI) / 180;
+    } else {
+      velYaw = -dx * degPerPx;
+      velPitch = dy * degPerPx;
+      yawDeg += velYaw;
+      pitchDeg = Math.max(-86, Math.min(86, pitchDeg + velPitch));
+    }
   }
 
   function onPointerUp() {
@@ -169,19 +239,27 @@ export function createViewer360(canvas, sourceCanvasOrImg) {
     if (destroyed) return;
     resize();
 
-    if (!dragging) {
-      yaw += velYaw;
-      pitch = Math.max(-Math.PI * 0.48, Math.min(Math.PI * 0.48, pitch + velPitch));
-      velYaw *= 0.94;
-      velPitch *= 0.92;
-      if (Math.abs(velYaw) < 0.0004 && Math.abs(velPitch) < 0.0004) {
-        velYaw = 0.0012; // subtle idle orbit
+    let viewQuat;
+    if (gyroEnabled && hasGyroData) {
+      const qTouch = quatFromAxisAngle(0, 1, 0, gyroTouchYawRad);
+      viewQuat = quatMultiply(qTouch, gyroQuat);
+    } else {
+      if (!dragging) {
+        yawDeg += velYaw;
+        pitchDeg = Math.max(-86, Math.min(86, pitchDeg + velPitch));
+        velYaw *= 0.94;
+        velPitch *= 0.92;
+        if (Math.abs(velYaw) < 0.025 && Math.abs(velPitch) < 0.025) {
+          velYaw = 0.07; // subtle idle orbit
+        }
       }
+      viewQuat = yawPitchToQuat(yawDeg, pitchDeg);
     }
 
+    const rotMat = toColMajorMat3(quatToMat3(viewQuat));
+
     gl.useProgram(prog);
-    gl.uniform1f(uYaw, yaw);
-    gl.uniform1f(uPitch, pitch);
+    gl.uniformMatrix3fv(uRot, false, rotMat);
     gl.uniform1f(uAspect, canvas.width / Math.max(1, canvas.height));
     gl.uniform1f(uTanHalfFov, Math.tan((fov * Math.PI) / 360));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -192,9 +270,14 @@ export function createViewer360(canvas, sourceCanvasOrImg) {
   rafId = requestAnimationFrame(render);
 
   return {
+    setGyroEnabled,
+    isGyroEnabled() {
+      return gyroEnabled;
+    },
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      window.removeEventListener('deviceorientation', onDeviceOrientation, true);
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

@@ -109,7 +109,7 @@
 
         <div class="shot-counter-wrap">
           <button id="manual-capture-btn" class="shutter-btn" type="button" aria-label="Vyfotit aktuální bod ručně">
-            <span id="shot-count-badge" class="shot-count-badge">0/26</span>
+            <span id="shot-count-badge" class="shot-count-badge">0/40</span>
           </button>
           <span class="shutter-hint">Auto / Ťukni</span>
         </div>
@@ -141,15 +141,20 @@
       <header class="result-top">
         <div class="result-badge">
           <span class="badge-dot"></span>
-          <span>360° GPano • 4096×2048</span>
+          <span>360° GPano</span>
         </div>
-        <button id="new-photo-btn" class="btn btn-glass-sm" type="button">
-          Nová 360°
-        </button>
+        <div class="result-top-actions">
+          <button id="toggle-gyro-viewer-btn" class="btn btn-glass-sm" type="button" aria-pressed="false">
+            🧭 Gyro
+          </button>
+          <button id="new-photo-btn" class="btn btn-glass-sm" type="button">
+            Nová 360°
+          </button>
+        </div>
       </header>
 
       <div class="result-drag-hint" id="result-drag-hint">
-        ↔ Táhni prstem a rozhlédni se kolem sebe
+        ↔ Otáčej telefonem nebo táhni prstem
       </div>
 
       <footer class="result-sheet">
