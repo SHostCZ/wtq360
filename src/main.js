@@ -32,7 +32,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // DOM Elements
-const videoEl = document.getElementById('camera-video');
+let videoEl = document.getElementById('camera-video');
 const demoBgCanvas = document.getElementById('demo-bg-canvas');
 const hudCanvas = document.getElementById('ar-hud-canvas');
 const shutterFlashEl = document.getElementById('shutter-flash');
@@ -174,6 +174,27 @@ function handleDeviceOrientation(e) {
 }
 
 /**
+ * Replace <video> element with a fresh one before attaching a new MediaStream.
+ * Fixes iOS Safari WebKit bug where reusing a <video> after srcObject=null or lens switch
+ * renders the feed in a shrunken centered box instead of fullscreen object-fit: cover.
+ */
+async function attachStreamToFreshVideo(stream) {
+  const fresh = document.createElement('video');
+  fresh.id = 'camera-video';
+  fresh.className = 'camera-feed';
+  fresh.autoplay = true;
+  fresh.muted = true;
+  fresh.playsInline = true;
+  fresh.setAttribute('playsinline', '');
+  fresh.setAttribute('autoplay', '');
+  fresh.setAttribute('muted', '');
+  videoEl.replaceWith(fresh);
+  videoEl = fresh;
+  videoEl.srcObject = stream;
+  await videoEl.play();
+}
+
+/**
  * Start real iPhone camera + gyroscope capture
  */
 async function startCameraCapture() {
@@ -212,8 +233,7 @@ async function startCameraCapture() {
         height: { ideal: 1080 }
       }
     });
-    videoEl.srcObject = mediaStream;
-    await videoEl.play();
+    await attachStreamToFreshVideo(mediaStream);
   } catch (err) {
     showStartError('Nepodařilo se spustit zadní kameru. Povol přístup ke kameře v nastavení Safari.');
     return;
@@ -276,8 +296,7 @@ async function selectPhysicalLens(lens) {
         height: { ideal: 1080 }
       }
     });
-    videoEl.srcObject = mediaStream;
-    await videoEl.play();
+    await attachStreamToFreshVideo(mediaStream);
 
     activeLens = lens;
     activeVFovDeg = lens.vFovDeg;
