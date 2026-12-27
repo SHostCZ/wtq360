@@ -66,9 +66,9 @@ const grabCanvas = document.createElement('canvas');
 const grabCtx = grabCanvas.getContext('2d', { willReadFrequently: true });
 
 // Constants
-const LOCK_ANGLE_DEG = 6.2;       // Aim tolerance to auto-lock onto target dot
-const LOCK_HOLD_MS = 380;         // Slightly faster steady hold for 40-shot capture
-const STEADY_DEG_PER_SEC = 18;    // Max angular speed for steady auto-capture
+const LOCK_ANGLE_DEG = 3.0;       // Must be strictly inside the target dot
+const LOCK_HOLD_MS = 480;         // Hold completely still inside dot before auto-shutter
+const STEADY_DEG_PER_SEC = 6.5;   // Strict stillness threshold (deg/s)
 const DEFAULT_VFOV_DEG = 70;      // Typical iPhone 1x portrait vertical FOV
 const OUTPUT_WIDTH = 4096;
 const OUTPUT_HEIGHT = 2048;
@@ -86,6 +86,7 @@ let capturedShots = []; // { targetId, imageData, width, height, quat, vFovDeg }
 let rawQuat = [0, 0, 0, 1];
 let currentQuat = [0, 0, 0, 1];
 let prevQuat = [0, 0, 0, 1];
+let smoothedDegPerSec = 0;
 let hasGyroSample = false;
 let yawOffsetRad = null;
 
@@ -408,17 +409,18 @@ function captureLoop(nowMs) {
     renderDemoEnvironment(demoBgCanvas, currentQuat, DEFAULT_VFOV_DEG);
   }
 
-  // Compute angular velocity for stability check
+  // Compute smoothed angular velocity for strict stillness check
   const deltaDeg = quatAngleDeg(prevQuat, currentQuat);
   const degPerSec = (deltaDeg / dtMs) * 1000;
-  const isSteady = degPerSec < STEADY_DEG_PER_SEC;
+  smoothedDegPerSec = smoothedDegPerSec * 0.55 + degPerSec * 0.45;
+  const isSteady = smoothedDegPerSec < STEADY_DEG_PER_SEC && degPerSec < STEADY_DEG_PER_SEC * 1.4;
   prevQuat = [...currentQuat];
 
   // Camera forward vector in world space
   const cameraFwd = quatRotateVec(currentQuat, [0, 0, -1]);
   const nextTarget = selectNextTarget(targets, cameraFwd);
 
-  // Check if camera is aimed closely at ANY uncaptured target (prefer nextTarget)
+  // Check if camera is strictly inside ANY uncaptured target dot
   let aimedTarget = null;
   let minAng = LOCK_ANGLE_DEG;
   for (const t of targets) {
@@ -434,12 +436,12 @@ function captureLoop(nowMs) {
     if (!activeLockTarget || activeLockTarget.id !== aimedTarget.id) {
       activeLockTarget = aimedTarget;
       lockElapsedMs = 0;
-      hapticLight();
     }
     if (isSteady) {
       lockElapsedMs += dtMs;
     } else {
-      lockElapsedMs = Math.max(0, lockElapsedMs - dtMs * 0.6);
+      // Immediately reset progress if phone is moving — must hold still inside the dot!
+      lockElapsedMs = 0;
     }
 
     if (lockElapsedMs >= LOCK_HOLD_MS) {
@@ -474,7 +476,8 @@ function captureLoop(nowMs) {
       targetLocalDir,
       lockProgress,
       isSteady,
-      capturedShots.length
+      capturedShots.length,
+      Boolean(activeLockTarget)
     );
     guidanceTitleEl.textContent = msg.title;
     guidanceSubEl.textContent = `${msg.sub} • ${capturedShots.length} / ${targets.length}`;

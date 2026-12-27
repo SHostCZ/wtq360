@@ -1,18 +1,19 @@
 /**
  * Cross-platform Haptic Feedback for WTQ 360
  * - Uses navigator.vibrate on Android / Vibration API browsers
- * - Uses the iOS 17.4+ Safari native <input type="checkbox" switch> Taptic Engine trigger on iPhone
+ * - Uses iOS 17.4+ Safari native <input type="checkbox" switch> Taptic Engine trigger
+ *   (Note: iOS Safari requires the switch to be in-viewport with non-zero opacity,
+ *    and only fires Taptic Engine inside direct user tap gestures.)
  */
 
 let iosSwitchLabel = null;
-let iosSwitchInput = null;
 let lastHapticMs = 0;
 
 function ensureIosSwitch() {
   if (iosSwitchLabel || typeof document === 'undefined') return;
   const wrap = document.createElement('div');
   wrap.style.cssText =
-    'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;';
+    'position:fixed;bottom:0;right:0;width:4px;height:4px;opacity:0.001;pointer-events:none;z-index:-1;overflow:hidden;';
 
   const input = document.createElement('input');
   input.type = 'checkbox';
@@ -27,7 +28,6 @@ function ensureIosSwitch() {
   wrap.appendChild(label);
   document.body.appendChild(wrap);
 
-  iosSwitchInput = input;
   iosSwitchLabel = label;
 }
 
@@ -41,9 +41,6 @@ function triggerIosTaptic() {
   }
 }
 
-/**
- * Light tap (button press, target entered)
- */
 export function hapticLight() {
   const now = performance.now();
   if (now - lastHapticMs < 65) return;
@@ -56,9 +53,6 @@ export function hapticLight() {
   }
 }
 
-/**
- * Crisp medium snap (photo captured)
- */
 export function hapticCapture() {
   lastHapticMs = performance.now();
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -68,9 +62,6 @@ export function hapticCapture() {
   }
 }
 
-/**
- * Celebratory double pulse (360° sphere completed)
- */
 export function hapticSuccess() {
   lastHapticMs = performance.now();
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {

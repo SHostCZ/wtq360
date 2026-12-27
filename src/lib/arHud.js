@@ -100,7 +100,7 @@ export function selectNextTarget(targets, cameraFwd) {
 /**
  * Compute natural Czech AR guidance text based on where the target is in camera space.
  */
-export function computeGuidanceText(nextTarget, camLocalDir, lockProgress, isSteady, capturedCount) {
+export function computeGuidanceText(nextTarget, camLocalDir, lockProgress, isSteady, capturedCount, inTarget = false) {
   if (!nextTarget) {
     return {
       title: 'Hotovo! Všechny snímky zachyceny',
@@ -110,10 +110,12 @@ export function computeGuidanceText(nextTarget, camLocalDir, lockProgress, isSte
 
   const angle = Math.acos(Math.max(-1, Math.min(1, -camLocalDir[2]))) * (180 / Math.PI);
 
-  if (lockProgress > 0.05) {
+  if (inTarget) {
     return {
-      title: isSteady ? 'Drž telefon v klidu...' : 'Mírně zpomal pohyb',
-      sub: `${nextTarget.ringLabel} • Automatické focení`
+      title: isSteady ? 'Drž v klidu…' : 'Nehýbej se!',
+      sub: isSteady
+        ? `${nextTarget.ringLabel} • Automatické focení`
+        : 'Zastav telefon přesně v bodu'
     };
   }
 
