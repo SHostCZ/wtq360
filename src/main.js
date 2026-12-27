@@ -15,6 +15,13 @@ import { injectGpanoIntoBlob } from './lib/gpano.js';
 import { createViewer360 } from './lib/viewer360.js';
 import { unlockAudio, playShutterSound, playCompleteChime } from './lib/audio.js';
 import { hapticLight, hapticCapture, hapticSuccess } from './lib/haptics.js';
+import {
+  addVideoFrame,
+  listVideoFrames,
+  deleteVideoFrame,
+  clearVideoFrames
+} from './lib/videoStore.js';
+import { encode360VideoMp4, VIDEO_WIDTH, VIDEO_HEIGHT } from './lib/videoEncoder.js';
 
 // Register Service Worker for iOS PWA
 if ('serviceWorker' in navigator) {
@@ -33,7 +40,16 @@ const dismissTipBtn = document.getElementById('dismiss-tip-btn');
 
 const startScreen = document.getElementById('start-screen');
 const startErrorEl = document.getElementById('start-error');
+const tabPhotoBtn = document.getElementById('tab-photo-btn');
+const tabVideoBtn = document.getElementById('tab-video-btn');
+const photoTutorialEl = document.getElementById('photo-tutorial');
+const videoPanelEl = document.getElementById('video-panel');
+const fpsChips = Array.from(document.querySelectorAll('.fps-chip'));
+const videoStatsText = document.getElementById('video-stats-text');
+const clearVideoFramesBtn = document.getElementById('clear-video-frames-btn');
+const videoFramesStrip = document.getElementById('video-frames-strip');
 const startCameraBtn = document.getElementById('start-camera-btn');
+const exportVideoBtn = document.getElementById('export-video-btn');
 const startDemoBtn = document.getElementById('start-demo-btn');
 
 const captureUi = document.getElementById('capture-ui');
@@ -54,6 +70,7 @@ const stitchPercentEl = document.getElementById('stitch-percent');
 
 const resultScreen = document.getElementById('result-screen');
 const viewerCanvas = document.getElementById('viewer-360-canvas');
+const resultBadgeText = document.getElementById('result-badge-text');
 const resultDragHint = document.getElementById('result-drag-hint');
 const toggleGyroViewerBtn = document.getElementById('toggle-gyro-viewer-btn');
 const newPhotoBtn = document.getElementById('new-photo-btn');
@@ -75,10 +92,15 @@ const OUTPUT_HEIGHT = 2048;
 
 // App State
 let mode = 'start'; // 'start' | 'capture' | 'stitching' | 'result'
+let captureMode = 'photo'; // 'photo' | 'video'
+let selectedFps = 12;
+let storedVideoFrames = [];
 let isDemoMode = false;
 let mediaStream = null;
 let rafId = 0;
 let viewerInstance = null;
+let playbackVideoEl = null;
+let playbackVideoUrl = null;
 
 let targets = generateSphereTargets();
 let capturedShots = []; // { targetId, imageData, width, height, quat, vFovDeg }
@@ -104,6 +126,7 @@ let lastFrameMs = 0;
 
 // Final export state
 let finalBlob = null;
+let finalMime = 'image/jpeg';
 let finalFilename = 'WTQ360.jpg';
 
 // Show iOS Add-to-Home-Screen tip if running in Mobile Safari (not standalone)
@@ -487,25 +510,124 @@ function captureLoop(nowMs) {
 }
 
 /**
- * Stitch captured shots -> 4096×2048 Equirectangular -> Inject GPano XMP -> Show 360° Viewer
+ * Render the 360° Video frame strip & stats
+ */
+async function refreshVideoFramesUI() {
+  try {
+    storedVideoFrames = await listVideoFrames();
+  } catch {
+    storedVideoFrames = [];
+  }
+
+  const count = storedVideoFrames.length;
+  const secs = (count / selectedFps).toFixed(1).replace('.', ',');
+  videoStatsText.textContent = `${count} snímků • ${secs} s videa (${selectedFps} fps)`;
+  clearVideoFramesBtn.classList.toggle('hidden', count === 0);
+  exportVideoBtn.disabled = count < 2;
+
+  if (captureMode === 'video') {
+    startCameraBtn.textContent = `Vyfotit 360° snímek #${count + 1}`;
+  } else {
+    startCameraBtn.textContent = 'Spustit 360° focení';
+  }
+
+  videoFramesStrip.innerHTML = '';
+  if (count === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'video-empty-hint';
+    empty.textContent =
+      'Nafotíš sérii 360° fotek za sebou a spojí se do 360° MP4 videa (např. 24 fotek při 24 fps = 1 s).';
+    videoFramesStrip.appendChild(empty);
+    return;
+  }
+
+  storedVideoFrames.forEach((f, idx) => {
+    const card = document.createElement('div');
+    card.className = 'frame-thumb-card';
+
+    const img = document.createElement('img');
+    img.src = f.thumb;
+    img.alt = `Snímek #${idx + 1}`;
+
+    const num = document.createElement('span');
+    num.className = 'frame-thumb-num';
+    num.textContent = `#${idx + 1}`;
+
+    const del = document.createElement('button');
+    del.className = 'frame-thumb-del';
+    del.type = 'button';
+    del.textContent = '✕';
+    del.ariaLabel = `Smazat snímek ${idx + 1}`;
+    del.addEventListener('click', async () => {
+      hapticLight();
+      await deleteVideoFrame(f.id);
+      await refreshVideoFramesUI();
+    });
+
+    card.appendChild(img);
+    card.appendChild(num);
+    card.appendChild(del);
+    videoFramesStrip.appendChild(card);
+  });
+
+  videoFramesStrip.scrollLeft = videoFramesStrip.scrollWidth;
+}
+
+function setCaptureMode(nextMode) {
+  captureMode = nextMode;
+  const isVideo = captureMode === 'video';
+  tabPhotoBtn.classList.toggle('active', !isVideo);
+  tabPhotoBtn.setAttribute('aria-selected', String(!isVideo));
+  tabVideoBtn.classList.toggle('active', isVideo);
+  tabVideoBtn.setAttribute('aria-selected', String(isVideo));
+  photoTutorialEl.classList.toggle('hidden', isVideo);
+  videoPanelEl.classList.toggle('hidden', !isVideo);
+  exportVideoBtn.classList.toggle('hidden', !isVideo);
+  clearStartError();
+  refreshVideoFramesUI();
+}
+
+function cleanupPlaybackVideo() {
+  if (playbackVideoEl) {
+    playbackVideoEl.pause();
+    playbackVideoEl.removeAttribute('src');
+    playbackVideoEl.load();
+    playbackVideoEl = null;
+  }
+  if (playbackVideoUrl) {
+    URL.revokeObjectURL(playbackVideoUrl);
+    playbackVideoUrl = null;
+  }
+}
+
+/**
+ * Stitch captured shots -> Equirectangular
+ * - In Photo mode: 4096×2048 + GPano XMP -> 360° viewer
+ * - In Video mode: 2048×1024 -> save to IndexedDB -> return to Video sequence panel
  */
 async function finishAndStitch() {
   if (capturedShots.length === 0 || mode === 'stitching') return;
   mode = 'stitching';
   cancelAnimationFrame(rafId);
 
+  const isVideo = captureMode === 'video';
+  const outW = isVideo ? VIDEO_WIDTH : OUTPUT_WIDTH;
+  const outH = isVideo ? VIDEO_HEIGHT : OUTPUT_HEIGHT;
+
   captureUi.classList.add('hidden');
   hudCanvas.classList.add('hidden');
   stitchScreen.classList.remove('hidden');
-  stitchTitleEl.textContent = 'Skládám 360° sféru…';
-  stitchSubEl.textContent = `Zpracovávám ${capturedShots.length} snímků do 4096 × 2048`;
+  stitchTitleEl.textContent = isVideo
+    ? `Skládám 360° snímek #${storedVideoFrames.length + 1}…`
+    : 'Skládám 360° sféru…';
+  stitchSubEl.textContent = `Zpracovávám ${capturedShots.length} fotek do ${outW} × ${outH}`;
   stitchBarFill.style.width = '0%';
   stitchPercentEl.textContent = '0 %';
 
   try {
     const equirectCanvas = await stitchEquirectangular(capturedShots, {
-      outWidth: OUTPUT_WIDTH,
-      outHeight: OUTPUT_HEIGHT,
+      outWidth: outW,
+      outHeight: outH,
       onProgress: (p) => {
         const pct = Math.round(p * 92);
         stitchBarFill.style.width = `${pct}%`;
@@ -513,6 +635,44 @@ async function finishAndStitch() {
       }
     });
 
+    if (isVideo) {
+      stitchTitleEl.textContent = 'Ukládám 360° snímek do série…';
+      stitchSubEl.textContent = 'Připravuji další snímek videa';
+      stitchBarFill.style.width = '96%';
+      stitchPercentEl.textContent = '96 %';
+
+      const frameBlob = await new Promise((resolve, reject) => {
+        equirectCanvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('Export snímku selhal'))),
+          'image/jpeg',
+          0.9
+        );
+      });
+
+      // Small 184×92 thumbnail for the timeline strip
+      const thumbCanvas = document.createElement('canvas');
+      thumbCanvas.width = 184;
+      thumbCanvas.height = 92;
+      thumbCanvas.getContext('2d').drawImage(equirectCanvas, 0, 0, 184, 92);
+      const thumbDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
+
+      await addVideoFrame(frameBlob, thumbDataUrl);
+
+      stitchBarFill.style.width = '100%';
+      stitchPercentEl.textContent = '100 %';
+
+      stopCameraStream();
+      playCompleteChime();
+      hapticSuccess();
+
+      await refreshVideoFramesUI();
+      stitchScreen.classList.add('hidden');
+      startScreen.classList.remove('hidden');
+      mode = 'start';
+      return;
+    }
+
+    // Photo mode
     stitchTitleEl.textContent = 'Vkládám 360° GPano metadata…';
     stitchSubEl.textContent = 'Připravuji reálný 360° JPEG pro Apple a Google Fotky';
     stitchBarFill.style.width = '96%';
@@ -526,7 +686,8 @@ async function finishAndStitch() {
       );
     });
 
-    finalBlob = await injectGpanoIntoBlob(rawBlob, OUTPUT_WIDTH, OUTPUT_HEIGHT, 0);
+    finalBlob = await injectGpanoIntoBlob(rawBlob, outW, outH, 0);
+    finalMime = 'image/jpeg';
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     finalFilename = `WTQ360_${stamp}.jpg`;
 
@@ -537,7 +698,14 @@ async function finishAndStitch() {
     playCompleteChime();
     hapticSuccess();
 
-    // Show interactive 360° preview
+    // Show interactive 360° photo preview
+    cleanupPlaybackVideo();
+    resultBadgeText.textContent = '360° GPano';
+    downloadJpgBtn.textContent = 'Stáhnout .JPG';
+    newPhotoBtn.textContent = 'Nová 360°';
+    saveStatusNote.innerHTML =
+      'V nabídce Sdílet klepni na <strong>„Uložit obrázek“</strong>. Google Fotky snímek při zálohování automaticky rozpoznají jako 360°.';
+
     stitchScreen.classList.add('hidden');
     resultScreen.classList.remove('hidden');
     resultDragHint.classList.remove('fade-out');
@@ -550,7 +718,6 @@ async function finishAndStitch() {
     });
     updateGyroToggleBtn(autoGyro);
 
-    // Fade out drag hint on first touch/drag
     const hideHint = () => resultDragHint.classList.add('fade-out');
     viewerCanvas.addEventListener('pointerdown', hideHint, { once: true });
     setTimeout(hideHint, 4200);
@@ -564,27 +731,101 @@ async function finishAndStitch() {
 }
 
 /**
- * Native iOS Share Sheet ("Uložit obrázek" -> Apple Photos with GPano XMP preserved)
+ * Encode all stored 360° frames into a Spatial Media V2 360° MP4 and preview in 360° player
+ */
+async function export360Video() {
+  if (storedVideoFrames.length < 2) return;
+  clearStartError();
+  unlockAudio();
+  hapticLight();
+
+  mode = 'stitching';
+  startScreen.classList.add('hidden');
+  stitchScreen.classList.remove('hidden');
+  stitchTitleEl.textContent = 'Vytvářím 360° video (.MP4)…';
+  stitchSubEl.textContent = `Kóduji ${storedVideoFrames.length} snímků při ${selectedFps} fps + 360° metadata`;
+  stitchBarFill.style.width = '0%';
+  stitchPercentEl.textContent = '0 %';
+
+  try {
+    const mp4Blob = await encode360VideoMp4(storedVideoFrames, selectedFps, (p) => {
+      const pct = Math.round(p * 100);
+      stitchBarFill.style.width = `${pct}%`;
+      stitchPercentEl.textContent = `${pct} %`;
+    });
+
+    finalBlob = mp4Blob;
+    finalMime = 'video/mp4';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    finalFilename = `WTQ360_${selectedFps}fps_${stamp}.mp4`;
+
+    playCompleteChime();
+    hapticSuccess();
+
+    // Prepare looping <video> element for interactive 360° WebGL playback
+    cleanupPlaybackVideo();
+    playbackVideoUrl = URL.createObjectURL(mp4Blob);
+    playbackVideoEl = document.createElement('video');
+    playbackVideoEl.src = playbackVideoUrl;
+    playbackVideoEl.loop = true;
+    playbackVideoEl.muted = true;
+    playbackVideoEl.playsInline = true;
+    playbackVideoEl.setAttribute('playsinline', '');
+    await playbackVideoEl.play().catch(() => {});
+
+    resultBadgeText.textContent = `360° MP4 • ${selectedFps} fps`;
+    downloadJpgBtn.textContent = 'Stáhnout .MP4';
+    newPhotoBtn.textContent = 'Zpět na sérii';
+    saveStatusNote.innerHTML =
+      'V nabídce Sdílet klepni na <strong>„Uložit video“</strong>. Soubor má 360° Spatial Media metadata pro Google Fotky a YouTube.';
+
+    stitchScreen.classList.add('hidden');
+    resultScreen.classList.remove('hidden');
+    resultDragHint.classList.remove('fade-out');
+    mode = 'result';
+
+    if (viewerInstance) viewerInstance.destroy();
+    const autoGyro = !isDemoMode && hasGyroSample;
+    viewerInstance = createViewer360(viewerCanvas, playbackVideoEl, {
+      initialGyro: autoGyro
+    });
+    updateGyroToggleBtn(autoGyro);
+
+    const hideHint = () => resultDragHint.classList.add('fade-out');
+    viewerCanvas.addEventListener('pointerdown', hideHint, { once: true });
+    setTimeout(hideHint, 4200);
+  } catch (err) {
+    console.error(err);
+    stitchScreen.classList.add('hidden');
+    startScreen.classList.remove('hidden');
+    showStartError(err?.message || 'Export 360° videa se nepodařil.');
+    mode = 'start';
+  }
+}
+
+/**
+ * Native iOS Share Sheet ("Uložit obrázek" / "Uložit video" -> Apple Photos)
  */
 async function saveToPhotos() {
   if (!finalBlob) return;
-  const file = new File([finalBlob], finalFilename, { type: 'image/jpeg' });
+  const isVideo = finalMime === 'video/mp4';
+  const file = new File([finalBlob], finalFilename, { type: finalMime });
 
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
         files: [file],
-        title: 'WTQ 360° Fotka'
+        title: isVideo ? 'WTQ 360° Video' : 'WTQ 360° Fotka'
       });
-      saveStatusNote.innerHTML =
-        'Hotovo! Pokud jsi zvolil <strong>„Uložit obrázek“</strong>, fotka je v Apple Fotkách a Google Fotky ji při zálohování rozpoznají jako 360°.';
+      saveStatusNote.innerHTML = isVideo
+        ? 'Hotovo! Pokud jsi zvolil <strong>„Uložit video“</strong>, 360° video je v Apple Fotkách.'
+        : 'Hotovo! Pokud jsi zvolil <strong>„Uložit obrázek“</strong>, fotka je v Apple Fotkách a Google Fotky ji při zálohování rozpoznají jako 360°.';
       return;
     } catch (err) {
-      if (err && err.name === 'AbortError') return; // User dismissed Share Sheet
+      if (err && err.name === 'AbortError') return;
     }
   }
 
-  // Fallback for desktop / unsupported browsers: direct download
   downloadJpg();
 }
 
@@ -599,7 +840,7 @@ function downloadJpg() {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   saveStatusNote.innerHTML =
-    'Soubor <strong>' + finalFilename + '</strong> byl stažen s 360° GPano metadaty.';
+    'Soubor <strong>' + finalFilename + '</strong> byl stažen s 360° metadaty.';
 }
 
 // Demo Mode drag controls on AR HUD canvas
@@ -624,6 +865,33 @@ hudCanvas.addEventListener('pointermove', (e) => {
 hudCanvas.addEventListener('pointerup', () => {
   demoDragging = false;
 });
+
+// Mode Tabs & Video Controls Wiring
+tabPhotoBtn.addEventListener('click', () => {
+  hapticLight();
+  setCaptureMode('photo');
+});
+tabVideoBtn.addEventListener('click', () => {
+  hapticLight();
+  setCaptureMode('video');
+});
+
+fpsChips.forEach((chip) => {
+  chip.addEventListener('click', () => {
+    hapticLight();
+    selectedFps = Number(chip.dataset.fps) || 12;
+    fpsChips.forEach((c) => c.classList.toggle('active', c === chip));
+    refreshVideoFramesUI();
+  });
+});
+
+clearVideoFramesBtn.addEventListener('click', async () => {
+  hapticLight();
+  await clearVideoFrames();
+  await refreshVideoFramesUI();
+});
+
+exportVideoBtn.addEventListener('click', export360Video);
 
 // Button Event Wiring
 startCameraBtn.addEventListener('click', startCameraCapture);
@@ -697,8 +965,13 @@ newPhotoBtn.addEventListener('click', () => {
     viewerInstance.destroy();
     viewerInstance = null;
   }
+  cleanupPlaybackVideo();
   finalBlob = null;
   resultScreen.classList.add('hidden');
   startScreen.classList.remove('hidden');
   mode = 'start';
+  refreshVideoFramesUI();
 });
+
+// Load any saved 360° video frames from IndexedDB on startup
+refreshVideoFramesUI();

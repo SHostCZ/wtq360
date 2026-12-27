@@ -110,13 +110,30 @@ export function createViewer360(canvas, sourceCanvasOrImg, options = {}) {
   gl.enableVertexAttribArray(posLoc);
   gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
 
+  const isVideoSource =
+    typeof HTMLVideoElement !== 'undefined' && sourceCanvasOrImg instanceof HTMLVideoElement;
+
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvasOrImg);
+  if (!isVideoSource) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvasOrImg);
+  } else {
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array([14, 16, 22, 255])
+    );
+  }
 
   const uRot = gl.getUniformLocation(prog, 'uRot');
   const uAspect = gl.getUniformLocation(prog, 'uAspect');
@@ -257,6 +274,11 @@ export function createViewer360(canvas, sourceCanvasOrImg, options = {}) {
     }
 
     const rotMat = toColMajorMat3(quatToMat3(viewQuat));
+
+    if (isVideoSource && sourceCanvasOrImg.readyState >= 2) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceCanvasOrImg);
+    }
 
     gl.useProgram(prog);
     gl.uniformMatrix3fv(uRot, false, rotMat);

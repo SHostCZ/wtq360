@@ -7,6 +7,7 @@ import {
   applyYawOffset
 } from '../src/lib/math3d.js';
 import { injectGpanoMetadata } from '../src/lib/gpano.js';
+import { injectSpatial360Mp4 } from '../src/lib/spatialMp4.js';
 
 function approx(a, b, eps = 1e-3) {
   assert.ok(Math.abs(a - b) <= eps, `Expected ${a} ≈ ${b} (diff ${Math.abs(a - b)})`);
@@ -83,4 +84,52 @@ assert.ok(xmlStr.includes('GPano:UsePanoramaViewer="True"'));
 assert.ok(xmlStr.includes('GPano:FullPanoWidthPixels="4096"'));
 assert.ok(xmlStr.includes('GPano:FullPanoHeightPixels="2048"'));
 
-console.log('All WTQ 360 math3d & GPano verification tests passed!');
+// 4. Verify Spatial Media V2 (st3d + sv3d equirectangular) MP4 injection
+function mkBox(type, payload) {
+  const out = new Uint8Array(8 + payload.length);
+  const sz = out.length;
+  out[0] = (sz >>> 24) & 0xff;
+  out[1] = (sz >>> 16) & 0xff;
+  out[2] = (sz >>> 8) & 0xff;
+  out[3] = sz & 0xff;
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(payload, 8);
+  return out;
+}
+const avc1 = mkBox('avc1', new Uint8Array(86));
+const stsdPayload = new Uint8Array(8 + avc1.length);
+stsdPayload[7] = 1; // entry_count = 1
+stsdPayload.set(avc1, 8);
+const stsd = mkBox('stsd', stsdPayload);
+const stbl = mkBox('stbl', stsd);
+const minf = mkBox('minf', stbl);
+const mdia = mkBox('mdia', minf);
+const trak = mkBox('trak', mdia);
+const moov = mkBox('moov', trak);
+const ftyp = mkBox('ftyp', new Uint8Array(12));
+const mdat = mkBox('mdat', new Uint8Array(16));
+const mockMp4 = new Uint8Array(ftyp.length + mdat.length + moov.length);
+mockMp4.set(ftyp, 0);
+mockMp4.set(mdat, ftyp.length);
+mockMp4.set(moov, ftyp.length + mdat.length);
+
+const spatialMp4 = injectSpatial360Mp4(mockMp4);
+assert.ok(spatialMp4.length > mockMp4.length);
+const mp4Ascii = new TextDecoder('latin1').decode(spatialMp4);
+assert.ok(mp4Ascii.includes('st3d'), 'Missing st3d box');
+assert.ok(mp4Ascii.includes('sv3d'), 'Missing sv3d box');
+assert.ok(mp4Ascii.includes('svhd'), 'Missing svhd box');
+assert.ok(mp4Ascii.includes('proj'), 'Missing proj box');
+assert.ok(mp4Ascii.includes('prhd'), 'Missing prhd box');
+assert.ok(mp4Ascii.includes('equi'), 'Missing equi box');
+
+// Verify moov size was updated to match exact remaining file length
+const moovOff = ftyp.length + mdat.length;
+const newMoovSize =
+  ((spatialMp4[moovOff] << 24) >>> 0) +
+  ((spatialMp4[moovOff + 1] << 16) >>> 0) +
+  ((spatialMp4[moovOff + 2] << 8) >>> 0) +
+  (spatialMp4[moovOff + 3] >>> 0);
+assert.equal(moovOff + newMoovSize, spatialMp4.length);
+
+console.log('All WTQ 360 math3d, GPano & Spatial MP4 verification tests passed!');

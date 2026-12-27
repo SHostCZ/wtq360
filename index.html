@@ -43,11 +43,20 @@
           <img src="/icon.svg" alt="WTQ 360" class="brand-icon" width="52" height="52" />
           <div>
             <h1 class="brand-title">WTQ 360</h1>
-            <p class="brand-subtitle">360° sférická fotka přímo z iPhonu</p>
+            <p class="brand-subtitle">360° sférická kamera přímo z iPhonu</p>
           </div>
         </div>
 
-        <ol class="tutorial-steps">
+        <div class="mode-tabs" role="tablist" aria-label="Režim focení">
+          <button id="tab-photo-btn" class="mode-tab active" type="button" role="tab" aria-selected="true">
+            360° Fotka
+          </button>
+          <button id="tab-video-btn" class="mode-tab" type="button" role="tab" aria-selected="false">
+            360° Video
+          </button>
+        </div>
+
+        <ol id="photo-tutorial" class="tutorial-steps">
           <li>
             <span class="step-num">1</span>
             <div>
@@ -59,7 +68,7 @@
             <span class="step-num">2</span>
             <div>
               <strong>Namiř kroužek na oranžovou tečku</strong>
-              <span>AR šipka tě povede. Jakmile se trefíš, snímek se vyfotí sám.</span>
+              <span>Zastav se přesně v bodu — snímek se vyfotí sám.</span>
             </div>
           </li>
           <li>
@@ -71,11 +80,37 @@
           </li>
         </ol>
 
+        <div id="video-panel" class="video-panel hidden">
+          <div class="fps-row">
+            <span class="fps-label">Snímková frekvence</span>
+            <div class="fps-chips" role="group" aria-label="Výběr FPS">
+              <button class="fps-chip" type="button" data-fps="4">4 fps</button>
+              <button class="fps-chip" type="button" data-fps="8">8 fps</button>
+              <button class="fps-chip active" type="button" data-fps="12">12 fps</button>
+              <button class="fps-chip" type="button" data-fps="24">24 fps</button>
+            </div>
+          </div>
+
+          <div class="video-summary-row">
+            <span id="video-stats-text" class="video-stats-text">0 snímků • 0,0 s videa</span>
+            <button id="clear-video-frames-btn" class="link-btn hidden" type="button">Smazat vše</button>
+          </div>
+
+          <div id="video-frames-strip" class="video-frames-strip">
+            <div class="video-empty-hint">
+              Nafotíš sérii 360° fotek za sebou a spojí se do 360° MP4 videa (např. 24 fotek při 24 fps = 1 s).
+            </div>
+          </div>
+        </div>
+
         <div id="start-error" class="error-banner hidden" role="alert"></div>
 
         <div class="start-actions">
           <button id="start-camera-btn" class="btn btn-primary btn-lg" type="button">
             Spustit 360° focení
+          </button>
+          <button id="export-video-btn" class="btn btn-secondary btn-lg hidden" type="button" disabled>
+            Vytvořit 360° video (.MP4)
           </button>
           <button id="start-demo-btn" class="btn btn-ghost" type="button">
             Vyzkoušet Demo režim (bez kamery)
@@ -141,7 +176,7 @@
       <header class="result-top">
         <div class="result-badge">
           <span class="badge-dot"></span>
-          <span>360° GPano</span>
+          <span id="result-badge-text">360° GPano</span>
         </div>
         <div class="result-top-actions">
           <button id="toggle-gyro-viewer-btn" class="btn btn-glass-sm" type="button" aria-pressed="false">
