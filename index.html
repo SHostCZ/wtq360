@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>WTQ 360 — 360° Kamera s AR průvodcem</title>
+  <meta name="description" content="Jednoduchá iOS PWA aplikace pro focení reálných 360° fotek přes gyroskop s AR tutoriálem a exportem s GPano metadaty pro Apple a Google Fotky." />
+  <meta name="theme-color" content="#090a0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="WTQ 360" />
+
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <main id="app" class="app">
+    <!-- Live Camera Video / Demo Canvas -->
+    <video id="camera-video" class="camera-feed" playsinline autoplay muted></video>
+    <canvas id="demo-bg-canvas" class="camera-feed hidden" aria-hidden="true"></canvas>
+
+    <!-- AR Guidance HUD Canvas -->
+    <canvas id="ar-hud-canvas" class="ar-hud hidden"></canvas>
+
+    <!-- Camera Shutter Flash -->
+    <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
+
+    <!-- iOS Add-to-Home-Screen Subtle Tip -->
+    <div id="ios-install-tip" class="install-tip hidden" role="status">
+      <span>Přidej na plochu: <strong>Sdílet → Přidat na plochu</strong></span>
+      <button id="dismiss-tip-btn" class="icon-btn-xs" type="button" aria-label="Zavřít tip">✕</button>
+    </div>
+
+    <!-- 1. START / AR TUTORIAL OVERLAY -->
+    <section id="start-screen" class="overlay-screen start-screen">
+      <div class="start-card">
+        <div class="brand-header">
+          <img src="/icon.svg" alt="WTQ 360" class="brand-icon" width="52" height="52" />
+          <div>
+            <h1 class="brand-title">WTQ 360</h1>
+            <p class="brand-subtitle">360° sférická fotka přímo z iPhonu</p>
+          </div>
+        </div>
+
+        <ol class="tutorial-steps">
+          <li>
+            <span class="step-num">1</span>
+            <div>
+              <strong>Otáčej se kolem telefonu</strong>
+              <span>Drž iPhone v jednom bodě a otáčej se kolem něj na místě.</span>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">2</span>
+            <div>
+              <strong>Namiř kroužek na oranžovou tečku</strong>
+              <span>AR šipka tě povede. Jakmile se trefíš, snímek se vyfotí sám.</span>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">3</span>
+            <div>
+              <strong>Ulož do Apple Fotek</strong>
+              <span>Výsledek má 360° GPano metadata — Google Fotky ho automaticky rozpoznají.</span>
+            </div>
+          </li>
+        </ol>
+
+        <div id="start-error" class="error-banner hidden" role="alert"></div>
+
+        <div class="start-actions">
+          <button id="start-camera-btn" class="btn btn-primary btn-lg" type="button">
+            Spustit 360° focení
+          </button>
+          <button id="start-demo-btn" class="btn btn-ghost" type="button">
+            Vyzkoušet Demo režim (bez kamery)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. LIVE CAPTURE CONTROLS -->
+    <section id="capture-ui" class="capture-ui hidden" aria-label="Ovládání 360° focení">
+      <header class="guidance-bar">
+        <div class="guidance-pill">
+          <div class="guidance-text">
+            <div id="guidance-title" class="guidance-title">Namiř kroužek na oranžovou tečku</div>
+            <div id="guidance-sub" class="guidance-sub">Rovina očí • 0 / 26</div>
+          </div>
+          <button id="reset-capture-btn" class="icon-btn" type="button" title="Začít znovu" aria-label="Začít znovu">
+            ↺
+          </button>
+          <div class="guidance-progress-track">
+            <div id="guidance-progress-fill" class="guidance-progress-fill"></div>
+          </div>
+        </div>
+      </header>
+
+      <footer class="capture-dock">
+        <button id="undo-shot-btn" class="dock-btn" type="button" disabled>
+          <span class="dock-btn-icon">↶</span>
+          <span class="dock-btn-label">Zpět</span>
+        </button>
+
+        <div class="shot-counter-wrap">
+          <button id="manual-capture-btn" class="shutter-btn" type="button" aria-label="Vyfotit aktuální bod ručně">
+            <span id="shot-count-badge" class="shot-count-badge">0/26</span>
+          </button>
+          <span class="shutter-hint">Auto / Ťukni</span>
+        </div>
+
+        <button id="finish-capture-btn" class="dock-btn dock-btn-accent" type="button" disabled>
+          <span class="dock-btn-icon">✓</span>
+          <span class="dock-btn-label">Dokončit</span>
+        </button>
+      </footer>
+    </section>
+
+    <!-- 3. STITCHING PROGRESS OVERLAY -->
+    <section id="stitch-screen" class="overlay-screen stitch-screen hidden" aria-live="polite">
+      <div class="stitch-card">
+        <div class="spinner-ring" aria-hidden="true"></div>
+        <h2 id="stitch-title" class="stitch-title">Skládám 360° fotku…</h2>
+        <p id="stitch-sub" class="stitch-sub">Promítám snímky do 2:1 sféry (4096 × 2048)</p>
+        <div class="stitch-bar-track">
+          <div id="stitch-bar-fill" class="stitch-bar-fill"></div>
+        </div>
+        <div id="stitch-percent" class="stitch-percent">0 %</div>
+      </div>
+    </section>
+
+    <!-- 4. INTERACTIVE 360° RESULT & SAVE SCREEN -->
+    <section id="result-screen" class="result-screen hidden" aria-label="Výsledná 360° fotka">
+      <canvas id="viewer-360-canvas" class="viewer-canvas"></canvas>
+
+      <header class="result-top">
+        <div class="result-badge">
+          <span class="badge-dot"></span>
+          <span>360° GPano • 4096×2048</span>
+        </div>
+        <button id="new-photo-btn" class="btn btn-glass-sm" type="button">
+          Nová 360°
+        </button>
+      </header>
+
+      <div class="result-drag-hint" id="result-drag-hint">
+        ↔ Táhni prstem a rozhlédni se kolem sebe
+      </div>
+
+      <footer class="result-sheet">
+        <div class="result-actions">
+          <button id="save-photos-btn" class="btn btn-primary btn-lg" type="button">
+            Uložit do Apple Fotek
+          </button>
+          <button id="download-jpg-btn" class="btn btn-secondary" type="button">
+            Stáhnout .JPG
+          </button>
+        </div>
+        <p id="save-status-note" class="save-note">
+          V nabídce Sdílet klepni na <strong>„Uložit obrázek“</strong>. Google Fotky snímek při zálohování automaticky rozpoznají jako 360°.
+        </p>
+      </footer>
+    </section>
+  </main>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

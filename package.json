@@ -1,0 +1,16 @@
+{
+  "name": "wtq360",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WTQ 360 — iOS PWA 360° Photo Sphere Camera with AR guidance and GPano export",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "node tests/verify.mjs"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
